@@ -11,186 +11,200 @@ st.set_page_config(
     layout="centered"
 )
 
-# 렌탈샵 데스크 콘솔 테마 CSS
-st.markdown("""
+# 렌탈샵 데스크 콘솔 테마 CSS (상단 고정 바 가림 현상 해결)
+st.markdown(
+    """
 <style>
-    .block-container {
-        padding-top: 2rem;
-        padding-bottom: 3rem;
-        max-width: 820px;
-    }
-    .rental-header {
-        background: linear-gradient(135deg, #141821 0%, #1E2433 100%);
-        border: 1px solid #2E364A;
-        border-left: 5px solid #FF6B2C;
-        border-radius: 12px;
-        padding: 20px 24px;
-        margin-bottom: 20px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-    }
-    .rental-badge-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 10px;
-        flex-wrap: wrap;
-    }
-    .badge-console {
-        background-color: rgba(255, 107, 44, 0.16);
-        color: #FF8A57;
-        border: 1px solid rgba(255, 107, 44, 0.4);
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-        padding: 3px 9px;
-        border-radius: 999px;
-    }
-    .badge-branch {
-        background-color: rgba(59, 130, 246, 0.15);
-        color: #7BB2FF;
-        border: 1px solid rgba(59, 130, 246, 0.35);
-        font-size: 11px;
-        font-weight: 600;
-        padding: 3px 9px;
-        border-radius: 999px;
-    }
-    .badge-ready {
-        margin-left: auto;
-        background-color: rgba(16, 185, 129, 0.14);
-        color: #34D399;
-        border: 1px solid rgba(16, 185, 129, 0.35);
-        font-size: 11px;
-        font-weight: 700;
-        padding: 3px 10px;
-        border-radius: 999px;
-    }
-    .rental-title {
-        color: #F8FAFC;
-        font-size: 22px;
-        font-weight: 800;
-        margin: 0;
-        letter-spacing: -0.3px;
-    }
-    .rental-sub {
-        color: #94A3B8;
-        font-size: 13px;
-        margin-top: 6px;
-        margin-bottom: 0;
-    }
-    [data-testid="stFileUploader"] {
-        border: 1.5px dashed rgba(255, 107, 44, 0.45);
-        border-radius: 12px;
-        padding: 10px 14px;
-        background-color: rgba(255, 107, 44, 0.03);
-    }
+.block-container,
+[data-testid="stMainBlockContainer"] {
+    padding-top: 4.8rem !important;
+    padding-bottom: 3rem !important;
+    max-width: 820px;
+}
+header[data-testid="stHeader"] {
+    background: transparent !important;
+}
+.rental-header {
+    background: linear-gradient(135deg, #141821 0%, #1E2433 100%);
+    border: 1px solid #2E364A;
+    border-left: 5px solid #FF6B2C;
+    border-radius: 12px;
+    padding: 22px 24px;
+    margin-top: 6px;
+    margin-bottom: 20px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+.rental-badge-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+.badge-console {
+    background-color: rgba(255, 107, 44, 0.16);
+    color: #FF8A57;
+    border: 1px solid rgba(255, 107, 44, 0.4);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    line-height: 1.2;
+}
+.badge-branch {
+    background-color: rgba(59, 130, 246, 0.15);
+    color: #7BB2FF;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    line-height: 1.2;
+}
+.badge-ready {
+    margin-left: auto;
+    background-color: rgba(16, 185, 129, 0.14);
+    color: #34D399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    line-height: 1.2;
+}
+.rental-title {
+    color: #F8FAFC;
+    font-size: 22px;
+    font-weight: 800;
+    margin: 0;
+    line-height: 1.4;
+    letter-spacing: -0.3px;
+}
+.rental-sub {
+    color: #94A3B8;
+    font-size: 13.5px;
+    margin-top: 6px;
+    margin-bottom: 0;
+    line-height: 1.5;
+}
+[data-testid="stFileUploader"] {
+    border: 1.5px dashed rgba(255, 107, 44, 0.45);
+    border-radius: 12px;
+    padding: 14px 18px;
+    background-color: rgba(255, 107, 44, 0.03);
+}
+.hud-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-top: 14px;
+    margin-bottom: 16px;
+}
+@media (max-width: 560px) {
     .hud-grid {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 10px;
-        margin-top: 12px;
-        margin-bottom: 16px;
+        grid-template-columns: 1fr;
     }
-    @media (max-width: 560px) {
-        .hud-grid {
-            grid-template-columns: 1fr;
-        }
-    }
-    .hud-card {
-        background-color: #161B26;
-        border: 1px solid #2A3244;
-        border-radius: 10px;
-        padding: 12px 15px;
-    }
-    .hud-label {
-        color: #8A99AD;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.6px;
-        text-transform: uppercase;
-        margin-bottom: 4px;
-    }
-    .hud-value {
-        color: #F1F5F9;
-        font-size: 14.5px;
-        font-weight: 700;
-        word-break: keep-all;
-    }
-    .pill-gangnam {
-        display: inline-block;
-        background-color: rgba(245, 158, 11, 0.18);
-        color: #FBBF24;
-        border: 1px solid rgba(245, 158, 11, 0.45);
-        font-size: 11.5px;
-        font-weight: 700;
-        padding: 2px 8px;
-        border-radius: 6px;
-        margin-left: 6px;
-    }
-    .pill-multi {
-        display: inline-block;
-        background-color: rgba(59, 130, 246, 0.18);
-        color: #60A5FA;
-        border: 1px solid rgba(59, 130, 246, 0.4);
-        font-size: 11.5px;
-        font-weight: 700;
-        padding: 2px 8px;
-        border-radius: 6px;
-        margin-left: 6px;
-    }
-    .pill-ok {
-        display: inline-block;
-        background-color: rgba(16, 185, 129, 0.16);
-        color: #34D399;
-        border: 1px solid rgba(16, 185, 129, 0.35);
-        font-size: 11.5px;
-        font-weight: 700;
-        padding: 2px 8px;
-        border-radius: 6px;
-        margin-left: 6px;
-    }
-    .cal-btn {
-        display: block;
-        width: 100%;
-        background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
-        color: #FFFFFF !important;
-        text-align: center;
-        text-decoration: none !important;
-        padding: 14px 20px;
-        border-radius: 10px;
-        font-size: 16px;
-        font-weight: 800;
-        border: 1px solid #3B82F6;
-        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
-        transition: all 0.15s ease-in-out;
-        margin-bottom: 6px;
-    }
-    .cal-btn:hover {
-        background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
-        box-shadow: 0 6px 20px rgba(59, 130, 246, 0.5);
-        transform: translateY(-1px);
-    }
-    .cal-caption {
-        color: #8A99AD;
-        font-size: 12px;
-        text-align: center;
-        margin-bottom: 18px;
-    }
-    textarea {
-        font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", monospace !important;
-        line-height: 1.55 !important;
-    }
+}
+.hud-card {
+    background-color: #161B26;
+    border: 1px solid #2A3244;
+    border-radius: 10px;
+    padding: 13px 16px;
+}
+.hud-label {
+    color: #8A99AD;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    margin-bottom: 5px;
+}
+.hud-value {
+    color: #F1F5F9;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.5;
+    word-break: keep-all;
+}
+.pill-gangnam {
+    display: inline-block;
+    background-color: rgba(245, 158, 11, 0.18);
+    color: #FBBF24;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    margin-left: 6px;
+}
+.pill-multi {
+    display: inline-block;
+    background-color: rgba(59, 130, 246, 0.18);
+    color: #60A5FA;
+    border: 1px solid rgba(59, 130, 246, 0.4);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    margin-left: 6px;
+}
+.pill-ok {
+    display: inline-block;
+    background-color: rgba(16, 185, 129, 0.16);
+    color: #34D399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    margin-left: 6px;
+}
+.cal-btn {
+    display: block;
+    width: 100%;
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+    color: #FFFFFF !important;
+    text-align: center;
+    text-decoration: none !important;
+    padding: 14px 20px;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 800;
+    border: 1px solid #3B82F6;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+    transition: all 0.15s ease-in-out;
+    margin-bottom: 6px;
+}
+.cal-btn:hover {
+    background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+    box-shadow: 0 6px 20px rgba(59, 130, 246, 0.5);
+    transform: translateY(-1px);
+}
+.cal-caption {
+    color: #8A99AD;
+    font-size: 12px;
+    text-align: center;
+    margin-bottom: 18px;
+}
+textarea {
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", monospace !important;
+    line-height: 1.55 !important;
+}
 </style>
 
 <div class="rental-header">
-    <div class="rental-badge-row">
-        <span class="badge-console">CINE &amp; GEAR RENTAL DESK</span>
-        <span class="badge-branch">부천 · 강남 지점 연동</span>
-        <span class="badge-ready">● SYSTEM READY</span>
-    </div>
-    <p class="rental-title">🎬 데이페이 계약서 자동 변환기_V261221</p>
-    <p class="rental-sub">임대차계약서 PDF 스캔을 통해 출고 장비 리스트 추출 및 구글 캘린더 스케줄을 즉시 등록합니다.</p>
+  <div class="rental-badge-row">
+    <span class="badge-console">CINE &amp; GEAR RENTAL DESK</span>
+    <span class="badge-branch">부천 · 강남 지점 연동</span>
+    <span class="badge-ready">● SYSTEM READY</span>
+  </div>
+  <p class="rental-title">🎬 데이페이 계약서 자동 변환기_V261221</p>
+  <p class="rental-sub">임대차계약서 PDF 스캔을 통해 출고 장비 리스트 추출 및 구글 캘린더 스케줄을 즉시 등록합니다.</p>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True
+)
 
 uploaded_file = st.file_uploader("📂 임대차계약서 PDF 파일을 드래그하여 올려주세요", type=["pdf"])
 
@@ -217,12 +231,10 @@ if uploaded_file is not None:
 
         with pdfplumber.open(uploaded_file) as pdf:
             for page in pdf.pages:
-                # 1. 텍스트 추출 (임차인, 대여/반납 일시, 비고란 용도)
                 extracted = page.extract_text(layout=True)
                 if extracted:
                     text += extracted + "\n"
 
-                # 2. 표 셀 단위 정밀 추출 (장비 목록 줄바꿈 꼬임 방지)
                 tables = page.extract_tables()
                 for table in tables:
                     is_equip_table = False
@@ -282,7 +294,6 @@ if uploaded_file is not None:
 
         lines = [line.strip() for line in text.split('\n') if line.strip()]
 
-        # 비고란 결제/금액 문구 정리 함수
         def clean_remarks_text(raw_text):
             pat_list = [
                 r'수량\s*\d+',
@@ -379,7 +390,7 @@ if uploaded_file is not None:
         cal_end = get_cal_datetime(rent_end)
         name_str = renter_name if renter_name else '이름없음'
 
-        # 최종 텍스트 양식 구성 (기존 양식 100% 보존)
+        # 최종 텍스트 양식 구성 (기존 양식 보존)
         result = f"👤 대여자: {name_str}\n"
         result += f"📅 대여 일시: {rent_start if rent_start else '확인 불가'}\n"
         result += f"📅 반납 일시: {rent_end if rent_end else '확인 불가'}\n\n"
@@ -394,7 +405,7 @@ if uploaded_file is not None:
         if remarks:
             result += f"\n*비고\n{remarks}\n"
 
-        # 렌탈 데스크 출고 요약 HUD 카드
+        # 렌탈 데스크 출고 요약 HUD 카드 (들여쓰기 깨짐 방지)
         gangnam_count = sum(1 for eq in equipments if re.search(r'\(\d+\)\s*강남', eq))
         multi_qty_count = sum(1 for eq in equipments if re.search(r'--\s*\d+EA', eq))
 
@@ -406,26 +417,15 @@ if uploaded_file is not None:
         if not status_pills:
             status_pills = '<span class="pill-ok">✅ 지점 내 출고</span>'
 
-        st.markdown(f"""
-        <div class="hud-grid">
-            <div class="hud-card">
-                <div class="hud-label">👤 CLIENT / 임차인</div>
-                <div class="hud-value">{html.escape(name_str)}</div>
-            </div>
-            <div class="hud-card">
-                <div class="hud-label">🎥 GEAR CHECK / 출고 구성</div>
-                <div class="hud-value">총 {len(equipments)}품목 {status_pills}</div>
-            </div>
-            <div class="hud-card">
-                <div class="hud-label">📤 CHECK-OUT / 대여 일시</div>
-                <div class="hud-value">{html.escape(rent_start if rent_start else '확인 불가')}</div>
-            </div>
-            <div class="hud-card">
-                <div class="hud-label">📥 RETURN / 반납 일시</div>
-                <div class="hud-value">{html.escape(rent_end if rent_end else '확인 불가')}</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        hud_html = (
+            '<div class="hud-grid">'
+            f'<div class="hud-card"><div class="hud-label">👤 CLIENT / 임차인</div><div class="hud-value">{html.escape(name_str)}</div></div>'
+            f'<div class="hud-card"><div class="hud-label">🎥 GEAR CHECK / 출고 구성</div><div class="hud-value">총 {len(equipments)}품목 {status_pills}</div></div>'
+            f'<div class="hud-card"><div class="hud-label">📤 CHECK-OUT / 대여 일시</div><div class="hud-value">{html.escape(rent_start if rent_start else "확인 불가")}</div></div>'
+            f'<div class="hud-card"><div class="hud-label">📥 RETURN / 반납 일시</div><div class="hud-value">{html.escape(rent_end if rent_end else "확인 불가")}</div></div>'
+            '</div>'
+        )
+        st.markdown(hud_html, unsafe_allow_html=True)
 
         if cal_start and cal_end:
             title_text = f"{name_str}"
