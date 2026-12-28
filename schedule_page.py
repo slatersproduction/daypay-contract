@@ -1,5 +1,7 @@
 import calendar
 import itertools
+import json
+import os
 import random
 from datetime import date
 import pandas as pd
@@ -10,140 +12,284 @@ WORK_STAFF = ["고서연", "김태호", "이진영"]
 WEEKLY_TARGETS = {"고서연": 5, "김태호": 4, "이진영": 4}
 WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
 SHIFT_OPTIONS = ["", "오픈", "마감", "휴무"]
+SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved_schedules.json")
 
 
-def generate_month_schedule(year: int, month: int, off_requests: dict, seed: int = 42) -> pd.DataFrame:
+def get_month_weeks(year: int, month: int):
+    """일요일~토요일 기준으로 월간 주(week) 리스트 분할"""
+    _, last_day = calendar.monthrange(year, month)
+    weeks, curr = [], []
+    for d in range(1, last_day + 1):
+        if date(year, month, d).weekday() == 6 and curr:
+            weeks.append(curr)
+            curr = []
+        curr.append(d)
+    if curr:
+        weeks.append(curr)
+    return weeks
+
+
+def load_saved_month(ym_key: str, year: int, month: int):
+    _, last_day = calendar.monthrange(year, month)
+    cols = [f"{month}/{d}" for d in range(1, last_day + 1)]
+    if not os.path.exists(SAVE_FILE):
+        return None
+    try:
+        with open(SAVE_FILE, "r", encoding="utf-8") as f:
+            store = json.load(f)
+        if ym_key not in store:
+            return None
+        item = store[ym_key]
+        df = pd.DataFrame(item["grid"], index=STAFF_ORDER, columns=cols).fillna("").astype(str)
+        return df
+    except Exception:
+        return None
+
+
+def save_month_data(ym_key: str, df: pd.DataFrame):
+    try:
+        store = {}
+        if os.path.exists(SAVE_FILE):
+            with open(SAVE_FILE, "r", encoding="utf-8") as f:
+                store = json.load(f)
+        store[ym_key] = {"grid": df.fillna("").astype(str).values.tolist()}
+        with open(SAVE_FILE, "w", encoding="utf-8") as f:
+            json.dump(store, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def parse_pasted_tsv(tsv_text: str, year: int, month: int) -> pd.DataFrame:
+    """엑셀·구글시트에서 드래그 복사(Ctrl+C)한 표 텍스트를 스케줄표로 복원"""
+    _, last_day = calendar.monthrange(year, month)
+    cols = [f"{month}/{d}" for d in range(1, last_day + 1)]
+    df = pd.DataFrame("", index=STAFF_ORDER, columns=cols)
+
+    for raw_line in tsv_text.splitlines():
+        if not raw_line.strip():
+            continue
+        cells = [c.strip() for c in raw_line.split("\t")]
+        for idx, cell in enumerate(cells[:2]):
+            if cell in STAFF_ORDER:
+                vals = cells[idx + 1:]
+                for d_i, val in enumerate(vals[:last_day]):
+                    v = val.strip()
+                    if v in ("오픈", "마감", "휴무"):
+                        df.loc[cell, f"{month}/{d_i + 1}"] = v
+                    elif cell == "이민철" and v not in ("", "1"):
+                        df.loc[cell, f"{month}/{d_i + 1}"] = v
+                break
+    return df
+
+
+def generate_range_schedule(
+    existing_df: pd.DataFrame,
+    year: int,
+    month: int,
+    start_day: int,
+    end_day: int,
+    off_requests: dict,
+    fill_all_slots: bool = True,
+    seed: int = 42
+) -> pd.DataFrame:
+    """
+    [start_day ~ end_day] 구간만 3교대 스케줄을 생성하고,
+    그 외 날짜(앞쪽 이미 확정된 2주 등)는 단 한 칸도 건드리지 않고 그대로 보존합니다.
+    """
     rng = random.Random(seed)
     _, last_day = calendar.monthrange(year, month)
-    all_dates = [date(year, month, d) for d in range(1, last_day + 1)]
+    df = existing_df.fillna("").astype(str).copy()
+    weeks = get_month_weeks(year, month)
 
-    # 일요일~토요일 주간 단위로 분할 (굵은 세로 구분선 기준)
-    weeks, curr_week = [], []
-    for dt in all_dates:
-        if dt.weekday() == 6 and curr_week:
-            weeks.append(curr_week)
-            curr_week = []
-        curr_week.append(dt.day)
-    if curr_week:
-        weeks.append(curr_week)
+    # 아직 생성되지 않은 빈 날짜에 표에서 직접 '휴무'를 미리 적어둔 경우도 희망 휴무로 자동 인식
+    merged_offs = {s: set(off_requests.get(s, [])) for s in WORK_STAFF}
+    for d in range(start_day, end_day + 1):
+        col = f"{month}/{d}"
+        col_vals = [df.loc[s, col].strip() for s in WORK_STAFF]
+        if "오픈" not in col_vals and "마감" not in col_vals:
+            for s in WORK_STAFF:
+                if df.loc[s, col].strip() == "휴무":
+                    merged_offs[s].add(d)
 
-    # 규칙 1: 이민철은 기본 전체 공란 ("")
-    sched = {s: {d: "" for d in range(1, last_day + 1)} for s in STAFF_ORDER}
+    # 선택 구간 바깥(앞쪽 확정 근무 등)의 오픈/마감 누적 횟수를 읽어 전체 월 비율 균형에 반영
     open_cnt = {s: 0 for s in WORK_STAFF}
     close_cnt = {s: 0 for s in WORK_STAFF}
+    for d in range(1, last_day + 1):
+        if start_day <= d <= end_day:
+            continue
+        col = f"{month}/{d}"
+        for s in WORK_STAFF:
+            v = df.loc[s, col].strip()
+            if v == "오픈":
+                open_cnt[s] += 1
+            elif v == "마감":
+                close_cnt[s] += 1
+
+    # start_day 직전까지의 연속 출근 일수 계산 (경계일 과로 방지)
     streak = {s: 0 for s in WORK_STAFF}
-
-    for wk_days in weeks:
-        L = len(wk_days)
-        avail_map, k_map = {}, {}
+    for d in range(1, start_day):
+        col = f"{month}/{d}"
         for s in WORK_STAFF:
-            req_off = set(off_requests.get(s, [])) & set(wk_days)
-            avail = [d for d in wk_days if d not in req_off]
-            avail_map[s] = avail
-            if L == 7:
-                k_map[s] = min(WEEKLY_TARGETS[s], len(avail))
+            if df.loc[s, col].strip() in ("오픈", "마감"):
+                streak[s] += 1
             else:
-                k_map[s] = min(len(avail), round(WEEKLY_TARGETS[s] * L / 7))
+                streak[s] = 0
 
-        # 월초·월말 자투리 주간(7일 미만)에 하루 3명 중복 출근 방지
-        if L < 7:
-            while sum(k_map.values()) > 2 * L:
-                cand = sorted(WORK_STAFF, key=lambda s: (k_map[s], -WEEKLY_TARGETS[s]), reverse=True)[0]
-                if k_map[cand] > 0:
-                    k_map[cand] -= 1
-                else:
-                    break
-
-        wk_choices = {}
-        for s in WORK_STAFF:
-            combos = list(itertools.combinations(avail_map[s], k_map[s]))
-            rng.shuffle(combos)
-            wk_choices[s] = combos or [()]
-
-        best_score, best_combo = None, None
-        for c_ko in wk_choices["고서연"]:
-            s_ko = set(c_ko)
-            for c_kim in wk_choices["김태호"]:
-                s_kim = set(c_kim)
-                for c_lee in wk_choices["이진영"]:
-                    s_lee = set(c_lee)
-                    pen = 0
-                    for d in wk_days:
-                        cnt = (d in s_ko) + (d in s_kim) + (d in s_lee)
-                        if cnt == 0:
-                            pen += 1000
-                        elif cnt == 3:
-                            pen += 200
-                        elif cnt == 1:
-                            pen += 10
-                    for s_nm, c_set in (("고서연", s_ko), ("김태호", s_kim), ("이진영", s_lee)):
-                        st_len = streak[s_nm]
-                        max_st = st_len
-                        for d in wk_days:
-                            st_len = st_len + 1 if d in c_set else 0
-                            if st_len > max_st:
-                                max_st = st_len
-                        if max_st > 5:
-                            pen += (max_st - 5) * 25
-                    if best_score is None or pen < best_score:
-                        best_score = pen
-                        best_combo = {"고서연": s_ko, "김태호": s_kim, "이진영": s_lee}
-                        if pen == 0 or (L == 7 and pen <= 10):
-                            break
-                if best_score is not None and (best_score == 0 or (L == 7 and best_score <= 10)):
-                    break
-            if best_score is not None and (best_score == 0 or (L == 7 and best_score <= 10)):
-                break
-
-        # 규칙 4: 개인별 오픈 - 마감 비율 균형 배정
-        for d in wk_days:
-            workers = [s for s in WORK_STAFF if d in best_combo[s]]
+    # 주간 목표(5:4:4) 대비 누적 편차 추적 (김태호·이진영이 추가 1타임을 격주로 공평하게 분담)
+    cum_diff = {s: 0.0 for s in WORK_STAFF}
+    for wk in weeks:
+        locked_before = [
+            d for d in wk
+            if d < start_day and any(df.loc[s, f"{month}/{d}"].strip() != "" for s in WORK_STAFF)
+        ]
+        if locked_before:
+            L_lb = len(locked_before)
             for s in WORK_STAFF:
-                if s not in workers:
-                    sched[s][d] = "휴무"
+                w_cnt = sum(1 for d in locked_before if df.loc[s, f"{month}/{d}"].strip() in ("오픈", "마감"))
+                cum_diff[s] += w_cnt - (WEEKLY_TARGETS[s] * L_lb / 7.0)
+
+    for wk in weeks:
+        target_days = [d for d in wk if start_day <= d <= end_day]
+        if not target_days:
+            continue
+
+        locked_in_wk = [
+            d for d in wk
+            if d not in target_days and any(df.loc[s, f"{month}/{d}"].strip() != "" for s in WORK_STAFF)
+        ]
+        already_worked = {
+            s: sum(1 for d in locked_in_wk if df.loc[s, f"{month}/{d}"].strip() in ("오픈", "마감"))
+            for s in WORK_STAFF
+        }
+        eff_L = len(target_days) + len(locked_in_wk)
+
+        day_options = {}
+        for d in target_days:
+            avail = [s for s in WORK_STAFF if d not in merged_offs[s]]
+            if fill_all_slots:
+                # 3교대 원칙: 출근 가능 인원이 2명 이상이면 무조건 2명(오픈+마감) 배정 -> 빈날 제로!
+                need = min(2, len(avail))
+                opts = list(itertools.combinations(avail, need))
+            else:
+                if len(avail) >= 2:
+                    opts = list(itertools.combinations(avail, 2)) + list(itertools.combinations(avail, 1))
+                elif len(avail) == 1:
+                    opts = [(avail[0],)]
+                else:
+                    opts = [()]
+            rng.shuffle(opts)
+            day_options[d] = opts
+
+        desired_wk = {
+            s: (WEEKLY_TARGETS[s] * eff_L / 7.0) - already_worked[s]
+            for s in WORK_STAFF
+        }
+
+        best_cost = None
+        best_plan = None
+
+        def dfs(idx, cur_counts, cur_streaks, max_streaks, chosen):
+            nonlocal best_cost, best_plan
+            if idx == len(target_days):
+                cost = 0.0
+                for s in WORK_STAFF:
+                    diff = cur_counts[s] - desired_wk[s]
+                    tot_wk_s = already_worked[s] + cur_counts[s]
+                    if eff_L == 7 and s == "고서연" and tot_wk_s > 5:
+                        cost += (tot_wk_s - 5) * 18.0
+                    if eff_L == 7 and s in ("김태호", "이진영") and tot_wk_s > 5:
+                        cost += (tot_wk_s - 5) * 45.0
+                    if not fill_all_slots and eff_L == 7:
+                        cost += abs(tot_wk_s - WEEKLY_TARGETS[s]) * 55.0
+                    else:
+                        cost += (diff * diff) * 12.0 + ((cum_diff[s] + diff) ** 2) * 8.0
+                    if max_streaks[s] > 5:
+                        cost += (max_streaks[s] - 5) * 35.0
+                if not fill_all_slots:
+                    one_days = sum(1 for wset in chosen if len(wset) < 2)
+                    cost += one_days * 15.0
+                if best_cost is None or cost < best_cost:
+                    best_cost = cost
+                    best_plan = list(chosen)
+                return
+
+            if not fill_all_slots and best_cost is not None:
+                one_so_far = sum(1 for wset in chosen if len(wset) < 2)
+                if one_so_far * 15.0 >= best_cost:
+                    return
+
+            d = target_days[idx]
+            for w_tuple in day_options[d]:
+                w_set = set(w_tuple)
+                nxt_counts = {s: cur_counts[s] + (1 if s in w_set else 0) for s in WORK_STAFF}
+                nxt_streaks = {s: (cur_streaks[s] + 1 if s in w_set else 0) for s in WORK_STAFF}
+                nxt_max = {s: max(max_streaks[s], nxt_streaks[s]) for s in WORK_STAFF}
+                chosen.append(w_set)
+                dfs(idx + 1, nxt_counts, nxt_streaks, nxt_max, chosen)
+                chosen.pop()
+
+        dfs(0, {s: 0 for s in WORK_STAFF}, dict(streak), dict(streak), [])
+
+        for d, w_set in zip(target_days, best_plan):
+            col = f"{month}/{d}"
+            if df.loc["이민철", col].strip() == "nan":
+                df.loc["이민철", col] = ""
+
+            workers = [s for s in WORK_STAFF if s in w_set]
+            for s in WORK_STAFF:
+                if s not in w_set:
+                    df.loc[s, col] = "휴무"
                     streak[s] = 0
                 else:
                     streak[s] += 1
 
             if len(workers) == 2:
                 s1, s2 = workers[0], workers[1]
+                prev_c = f"{month}/{d - 1}" if d > 1 else None
+                p1 = df.loc[s1, prev_c].strip() if prev_c else ""
+                p2 = df.loc[s2, prev_c].strip() if prev_c else ""
                 diff_a = abs((open_cnt[s1] + 1) - close_cnt[s1]) + abs(open_cnt[s2] - (close_cnt[s2] + 1))
                 diff_b = abs(open_cnt[s1] - (close_cnt[s1] + 1)) + abs((open_cnt[s2] + 1) - close_cnt[s2])
-                if sched[s1].get(d - 1) == "마감":
-                    diff_a += 0.3
-                if sched[s2].get(d - 1) == "마감":
-                    diff_b += 0.3
+                if p1 == "마감":
+                    diff_a += 0.35
+                if p2 == "마감":
+                    diff_b += 0.35
                 if diff_a < diff_b or (diff_a == diff_b and rng.random() < 0.5):
-                    sched[s1][d], sched[s2][d] = "오픈", "마감"
+                    df.loc[s1, col], df.loc[s2, col] = "오픈", "마감"
                     open_cnt[s1] += 1
                     close_cnt[s2] += 1
                 else:
-                    sched[s1][d], sched[s2][d] = "마감", "오픈"
+                    df.loc[s1, col], df.loc[s2, col] = "마감", "오픈"
                     close_cnt[s1] += 1
                     open_cnt[s2] += 1
             elif len(workers) == 1:
                 s1 = workers[0]
                 if open_cnt[s1] <= close_cnt[s1]:
-                    sched[s1][d] = "오픈"
+                    df.loc[s1, col] = "오픈"
                     open_cnt[s1] += 1
                 else:
-                    sched[s1][d] = "마감"
+                    df.loc[s1, col] = "마감"
                     close_cnt[s1] += 1
-            elif len(workers) == 3:
-                ws = sorted(workers, key=lambda s: open_cnt[s] - close_cnt[s])
-                sched[ws[0]][d] = "오픈"
-                open_cnt[ws[0]] += 1
-                sched[ws[1]][d] = "오픈"
-                open_cnt[ws[1]] += 1
-                sched[ws[2]][d] = "마감"
-                close_cnt[ws[2]] += 1
+            else:
+                # 3명 전원이 같은 날을 희망 휴무로 지정한 경우
+                pass
 
-    cols = [f"{month}/{d}" for d in range(1, last_day + 1)]
-    data = [[sched[s][d] for d in range(1, last_day + 1)] for s in STAFF_ORDER]
-    return pd.DataFrame(data, index=STAFF_ORDER, columns=cols)
+        for s in WORK_STAFF:
+            worked_in_target = sum(1 for w_set in best_plan if s in w_set)
+            cum_diff[s] += worked_in_target - desired_wk[s]
+
+    # 아직 안 짠 미래 구간에 희망 휴무만 미리 선택해 둔 경우, 빈칸일 때만 '휴무' 선표기 (기존 확정 구간은 절대 불변)
+    for s in WORK_STAFF:
+        for od in off_requests.get(s, []):
+            if od < start_day or od > end_day:
+                col = f"{month}/{od}"
+                if col in df.columns and df.loc[s, col].strip() == "":
+                    df.loc[s, col] = "휴무"
+
+    return df
 
 
-def build_schedule_table_html(df: pd.DataFrame, year: int, month: int) -> str:
+def build_schedule_table_html(df: pd.DataFrame, year: int, month: int, hl_start: int = 0, hl_end: int = 0) -> str:
     _, last_day = calendar.monthrange(year, month)
     bg_map = {"오픈": "#CFE2F3", "마감": "#D9EAD3", "휴무": "#F4CCCC"}
 
@@ -156,8 +302,10 @@ def build_schedule_table_html(df: pd.DataFrame, year: int, month: int) -> str:
         wd = date(year, month, d).weekday()
         lb = "2.5px solid #000" if (d == 1 or wd == 6) else "1px solid #333"
         rb = "2.5px solid #000" if d == last_day else "1px solid #333"
+        in_range = (hl_start <= d <= hl_end)
+        hdr_bg = "#BAE6FD" if in_range else "#E2E8F0"
         parts.append(
-            f'<td style="border-top:2px solid #000; border-bottom:1px solid #333; border-left:{lb}; border-right:{rb}; background:#DAEEF3; font-weight:700; padding:4px 3px;">{month}/{d}</td>'
+            f'<td style="border-top:2px solid #000; border-bottom:1px solid #333; border-left:{lb}; border-right:{rb}; background:{hdr_bg}; font-weight:700; padding:4px 3px;">{month}/{d}</td>'
         )
     parts.append("</tr><tr>")
 
@@ -219,88 +367,170 @@ def render_schedule_page():
     default_year = today.year + 1 if today.month == 12 else today.year
     default_month = 1 if today.month == 12 else today.month + 1
 
-    c_y, c_m, c_btn1, c_btn2 = st.columns([1.1, 1.1, 1.6, 1.4])
-    with c_y:
+    top1, top2, top3 = st.columns([0.9, 0.9, 3.2])
+    with top1:
         sel_year = int(st.number_input("연도", min_value=2025, max_value=2035, value=default_year, step=1))
-    with c_m:
+    with top2:
         sel_month = int(st.selectbox("월", options=list(range(1, 13)), index=default_month - 1, format_func=lambda m: f"{m}월"))
 
     _, last_day = calendar.monthrange(sel_year, sel_month)
+    weeks = get_month_weeks(sel_year, sel_month)
+    sat_days = [w[-1] for w in weeks if date(sel_year, sel_month, w[-1]).weekday() == 5]
+    mid_sat = min(sat_days, key=lambda d: abs(d - 15)) if sat_days else 14
+
     day_labels = {
         d: f"{sel_month}/{d}({WEEKDAY_KR[date(sel_year, sel_month, d).weekday()]})"
         for d in range(1, last_day + 1)
     }
 
-    st.markdown("##### 📌 인원별 희망 휴무일 지정 (선택한 날짜는 무조건 휴무로 고정)")
+    opt_first = f"1️⃣ 앞 2주 ({sel_month}/1 ~ {sel_month}/{mid_sat})"
+    opt_second = f"2️⃣ 뒤 2주 ({sel_month}/{mid_sat + 1} ~ {sel_month}/{last_day})"
+    opt_full = f"📅 한 달 전체 ({sel_month}/1 ~ {sel_month}/{last_day})"
+    opt_custom = "🎯 날짜 직접 지정"
+
+    with top3:
+        period_choice = st.radio(
+            "생성·변경할 기간 선택 (선택한 기간 바깥의 기존 근무는 절대 바뀌지 않고 잠금 유지됩니다)",
+            options=[opt_first, opt_second, opt_full, opt_custom],
+            horizontal=True
+        )
+
+    if period_choice == opt_first:
+        start_day, end_day = 1, mid_sat
+    elif period_choice == opt_second:
+        start_day, end_day = mid_sat + 1, last_day
+    elif period_choice == opt_full:
+        start_day, end_day = 1, last_day
+    else:
+        cs1, cs2 = st.columns(2)
+        with cs1:
+            start_day = int(st.selectbox("시작일", options=list(range(1, last_day + 1)), index=0, format_func=lambda d: day_labels[d]))
+        with cs2:
+            end_day = int(st.selectbox("종료일", options=list(range(start_day, last_day + 1)), index=last_day - start_day, format_func=lambda d: day_labels[d]))
+
+    fill_mode = st.radio(
+        "배정 규칙",
+        options=[
+            "✅ 빈날 없이 매일 오픈+마감 3교대 배정 (같은 날 2명 이상 희망휴무가 겹칠 때만 예외)",
+            "주간 출근일수(5·4·4일) 고정 우선 (주 1타임 대타 공석 허용)"
+        ],
+        horizontal=True
+    )
+    fill_all_slots = fill_mode.startswith("✅")
+
+    st.markdown(f"##### 📌 희망 휴무일 지정 — 현재 선택된 생성 구간: `{sel_month}/{start_day} ~ {sel_month}/{end_day}` (나머지 날짜는 잠금 보호)")
+    range_days = list(range(start_day, end_day + 1))
     oc1, oc2, oc3 = st.columns(3)
     with oc1:
         off_ko = st.multiselect(
-            "고서연 희망 휴무 (주 5일 출근)",
-            options=list(range(1, last_day + 1)),
+            f"고서연 희망 휴무 ({sel_month}/{start_day}~{sel_month}/{end_day})",
+            options=range_days,
             format_func=lambda d: day_labels[d],
-            key=f"off_ko_{sel_year}_{sel_month}"
+            key=f"off_ko_{sel_year}_{sel_month}_{start_day}_{end_day}"
         )
     with oc2:
         off_kim = st.multiselect(
-            "김태호 희망 휴무 (주 4일 출근)",
-            options=list(range(1, last_day + 1)),
+            f"김태호 희망 휴무 ({sel_month}/{start_day}~{sel_month}/{end_day})",
+            options=range_days,
             format_func=lambda d: day_labels[d],
-            key=f"off_kim_{sel_year}_{sel_month}"
+            key=f"off_kim_{sel_year}_{sel_month}_{start_day}_{end_day}"
         )
     with oc3:
         off_lee = st.multiselect(
-            "이진영 희망 휴무 (주 4일 출근)",
-            options=list(range(1, last_day + 1)),
+            f"이진영 희망 휴무 ({sel_month}/{start_day}~{sel_month}/{end_day})",
+            options=range_days,
             format_func=lambda d: day_labels[d],
-            key=f"off_lee_{sel_year}_{sel_month}"
+            key=f"off_lee_{sel_year}_{sel_month}_{start_day}_{end_day}"
         )
 
     off_req = {"고서연": off_ko, "김태호": off_kim, "이진영": off_lee}
-    state_key = f"sched_df_{sel_year}_{sel_month}"
-    latest_key = f"latest_df_{sel_year}_{sel_month}"
-    seed_key = f"sched_seed_{sel_year}_{sel_month}"
-    ver_key = f"sched_ver_{sel_year}_{sel_month}"
+    ym_key = f"{sel_year}_{sel_month}"
+    state_key = f"sched_df_{ym_key}"
+    latest_key = f"latest_df_{ym_key}"
+    seed_key = f"sched_seed_{ym_key}"
+    ver_key = f"sched_ver_{ym_key}"
 
     if seed_key not in st.session_state:
         st.session_state[seed_key] = 42
     if ver_key not in st.session_state:
         st.session_state[ver_key] = 0
 
-    with c_btn1:
-        st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        if st.button("✨ 희망휴무 반영 자동 생성", use_container_width=True, type="primary"):
-            new_df = generate_month_schedule(sel_year, sel_month, off_req, st.session_state[seed_key])
-            st.session_state[state_key] = new_df
-            st.session_state[latest_key] = new_df.copy()
-            st.session_state[ver_key] += 1
-    with c_btn2:
-        st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        if st.button("🔄 다른 패턴으로 재배치", use_container_width=True):
-            st.session_state[seed_key] += 7
-            new_df = generate_month_schedule(sel_year, sel_month, off_req, st.session_state[seed_key])
-            st.session_state[state_key] = new_df
-            st.session_state[latest_key] = new_df.copy()
-            st.session_state[ver_key] += 1
-
+    # 최초 로드 시: 서버에 저장된 기존 스케줄이 있으면 복원, 없으면 '앞 2주'만 기본 생성하고 '뒤 2주'는 비워둠
     if state_key not in st.session_state:
-        init_df = generate_month_schedule(sel_year, sel_month, off_req, st.session_state[seed_key])
-        st.session_state[state_key] = init_df
-        st.session_state[latest_key] = init_df.copy()
+        saved_df = load_saved_month(ym_key, sel_year, sel_month)
+        if saved_df is not None:
+            st.session_state[state_key] = saved_df
+            st.session_state[latest_key] = saved_df.copy()
+        else:
+            cols = [f"{sel_month}/{d}" for d in range(1, last_day + 1)]
+            empty_df = pd.DataFrame("", index=STAFF_ORDER, columns=cols)
+            init_df = generate_range_schedule(empty_df, sel_year, sel_month, 1, mid_sat, {}, True, st.session_state[seed_key])
+            st.session_state[state_key] = init_df
+            st.session_state[latest_key] = init_df.copy()
+            save_month_data(ym_key, init_df)
 
-    editor_key = f"editor_{sel_year}_{sel_month}_{st.session_state[ver_key]}"
+    b1, b2, b3 = st.columns([1.8, 1.6, 1.1])
+    with b1:
+        if st.button(f"✨ 선택한 기간({sel_month}/{start_day}~{sel_month}/{end_day})만 스케줄 생성", use_container_width=True, type="primary"):
+            base_df = st.session_state.get(latest_key, st.session_state[state_key]).copy()
+            new_df = generate_range_schedule(
+                base_df, sel_year, sel_month, start_day, end_day, off_req, fill_all_slots, st.session_state[seed_key]
+            )
+            st.session_state[state_key] = new_df
+            st.session_state[latest_key] = new_df.copy()
+            st.session_state[ver_key] += 1
+            save_month_data(ym_key, new_df)
+    with b2:
+        if st.button(f"🔄 선택한 기간({sel_month}/{start_day}~{sel_month}/{end_day})만 다른 조합 재배치", use_container_width=True):
+            st.session_state[seed_key] += 7
+            base_df = st.session_state.get(latest_key, st.session_state[state_key]).copy()
+            new_df = generate_range_schedule(
+                base_df, sel_year, sel_month, start_day, end_day, off_req, fill_all_slots, st.session_state[seed_key]
+            )
+            st.session_state[state_key] = new_df
+            st.session_state[latest_key] = new_df.copy()
+            st.session_state[ver_key] += 1
+            save_month_data(ym_key, new_df)
+    with b3:
+        if st.button(f"🧹 선택 기간({sel_month}/{start_day}~{sel_month}/{end_day}) 비우기", use_container_width=True):
+            base_df = st.session_state.get(latest_key, st.session_state[state_key]).copy()
+            for d in range(start_day, end_day + 1):
+                base_df[f"{sel_month}/{d}"] = ""
+            st.session_state[state_key] = base_df
+            st.session_state[latest_key] = base_df.copy()
+            st.session_state[ver_key] += 1
+            save_month_data(ym_key, base_df)
+
+    with st.expander("📂 이전 2주 근무표 불러오기 (엑셀·구글시트 복사 붙여넣기 또는 백업 CSV 업로드)"):
+        rc1, rc2 = st.columns(2)
+        with rc1:
+            pasted_tsv = st.text_area(
+                "엑셀이나 구글 시트에서 기존 표(이민철~이진영 행)를 드래그 복사(Ctrl+C) 후 여기에 붙여넣기(Ctrl+V)",
+                height=110,
+                key=f"paste_{ym_key}"
+            )
+            if st.button("📋 붙여넣은 표로 복원하기", use_container_width=True) and pasted_tsv.strip():
+                restored = parse_pasted_tsv(pasted_tsv, sel_year, sel_month)
+                st.session_state[state_key] = restored
+                st.session_state[latest_key] = restored.copy()
+                st.session_state[ver_key] += 1
+                save_month_data(ym_key, restored)
+                st.rerun()
+        with rc2:
+            up_csv = st.file_uploader("또는 저장해 둔 백업 CSV 파일 업로드", type=["csv"], key=f"up_sched_{ym_key}")
+            if up_csv is not None and st.button("📂 CSV 백업 파일 적용하기", use_container_width=True):
+                loaded = pd.read_csv(up_csv, index_col=0).fillna("").astype(str)
+                st.session_state[state_key] = loaded
+                st.session_state[latest_key] = loaded.copy()
+                st.session_state[ver_key] += 1
+                save_month_data(ym_key, loaded)
+                st.rerun()
+
+    editor_key = f"editor_{ym_key}_{st.session_state[ver_key]}"
     if editor_key not in st.session_state and latest_key in st.session_state:
         st.session_state[state_key] = st.session_state[latest_key].copy()
 
-    with st.expander("📂 저장해 둔 스케줄 백업(CSV) 불러오기 (나중에 이어서 수정할 때)"):
-        up_csv = st.file_uploader("백업 CSV 파일 선택", type=["csv"], key=f"up_sched_{sel_year}_{sel_month}")
-        if up_csv is not None and st.button("업로드한 스케줄 적용하기"):
-            loaded = pd.read_csv(up_csv, index_col=0).fillna("").astype(str)
-            st.session_state[state_key] = loaded
-            st.session_state[latest_key] = loaded.copy()
-            st.session_state[ver_key] += 1
-            st.rerun()
-
-    st.markdown("##### ✏️ 스케줄 직접 수정 (칸을 클릭해 오픈 · 마감 · 휴무 · 공란 변경 / 이민철 대타 입력)")
+    st.markdown("##### ✏️ 스케줄 직접 수정 (칸을 클릭해 오픈 · 마감 · 휴무 · 공란 변경 / 뒤 2주 미리 휴무 기입도 가능)")
     col_cfg = {
         f"{sel_month}/{d}": st.column_config.SelectboxColumn(
             f"{sel_month}/{d}({WEEKDAY_KR[date(sel_year, sel_month, d).weekday()]})",
@@ -315,10 +545,12 @@ def render_schedule_page():
         column_config=col_cfg,
         use_container_width=True
     )
-    st.session_state[latest_key] = edited_df.copy()
+    if not edited_df.equals(st.session_state.get(latest_key)):
+        st.session_state[latest_key] = edited_df.copy()
+        save_month_data(ym_key, edited_df)
 
-    st.markdown("##### 🖼️ 최종 근무 스케줄표 (기존 엑셀 양식 · 주간 굵은 구분선 · 색상 자동 적용)")
-    table_html = build_schedule_table_html(edited_df, sel_year, sel_month)
+    st.markdown(f"##### 🖼️ 최종 근무 스케줄표 (하늘색 헤더 = 현재 선택된 `{sel_month}/{start_day}~{sel_month}/{end_day}` 구간 / 회색 헤더 = 잠금 보호 구간)")
+    table_html = build_schedule_table_html(edited_df, sel_year, sel_month, start_day, end_day)
     st.markdown(
         f'<div style="overflow-x:auto; background:#FFFFFF; padding:10px; border-radius:8px; border:1px solid #CBD5E1; margin-bottom:16px;">{table_html}</div>',
         unsafe_allow_html=True
@@ -340,28 +572,38 @@ def render_schedule_page():
             "휴무": f"{h_c}일"
         })
 
+    # 아직 아예 안 짠 빈 날짜는 제외하고, 근무가 배정된 날짜 중 오픈/마감이 비어있는 날만 체크
     understaffed = []
+    unscheduled_days = []
     for d in range(1, last_day + 1):
         col_k = f"{sel_month}/{d}"
         day_vals = [("" if pd.isna(edited_df.loc[s, col_k]) else str(edited_df.loc[s, col_k]).strip()) for s in STAFF_ORDER]
         has_o = "오픈" in day_vals
         has_c = "마감" in day_vals
-        if not has_o or not has_c:
-            msg = "오픈·마감 모두 공석" if (not has_o and not has_c) else ("오픈 비어있음" if not has_o else "마감 비어있음")
+        if not has_o and not has_c:
+            if day_vals.count("휴무") >= 3:
+                understaffed.append(f"{day_labels[d]} : 3명 전원 희망휴무 겹침 (오픈·마감 대타 필요)")
+            else:
+                unscheduled_days.append(d)
+        elif not has_o or not has_c:
+            msg = "오픈 비어있음 (2명 휴무 겹침)" if not has_o else "마감 비어있음 (2명 휴무 겹침)"
             understaffed.append(f"{day_labels[d]} : {msg}")
 
     sc1, sc2 = st.columns([1.3, 1.2])
     with sc1:
-        st.markdown("##### 📊 인원별 출근 및 오픈·마감 비율 집계")
+        st.markdown("##### 📊 현재까지 배정된 출근 및 오픈·마감 비율 집계")
         st.dataframe(pd.DataFrame(stat_rows), use_container_width=True, hide_index=True)
     with sc2:
-        st.markdown("##### 🔔 1인 근무 / 빈 타임 체크 (대타 확인용)")
+        st.markdown("##### 🔔 빈 타임 / 미생성 구간 상태")
         if understaffed:
-            st.warning("대타 확인이 필요한 날짜입니다 (위 편집 표의 **이민철** 행에서 배정 가능):\n\n- " + "\n- ".join(understaffed))
+            st.warning("희망 휴무 중복 등으로 대타가 필요한 날짜입니다 (이민철 행에서 배정 가능):\n\n- " + "\n- ".join(understaffed))
         else:
-            st.success("모든 날짜에 오픈·마감 인원이 최소 1명씩 배정되었습니다!")
+            st.success("배정된 모든 근무일에 오픈·마감 인원이 빈날 없이 100% 채워져 있습니다!")
+        if unscheduled_days:
+            st.info(f"아직 생성하지 않은 공란 구간: {sel_month}/{unscheduled_days[0]} ~ {sel_month}/{unscheduled_days[-1]} ({len(unscheduled_days)}일)")
 
-    excel_html = f"<html><head><meta charset='utf-8'></head><body>{table_html}</body></html>".encode("utf-8-sig")
+    plain_html = build_schedule_table_html(edited_df, sel_year, sel_month, 1, last_day)
+    excel_html = f"<html><head><meta charset='utf-8'></head><body>{plain_html}</body></html>".encode("utf-8-sig")
     csv_backup = edited_df.to_csv().encode("utf-8-sig")
 
     dl1, dl2 = st.columns(2)
